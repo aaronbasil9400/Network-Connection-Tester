@@ -5,11 +5,43 @@ const fast=window.NetVitalsFast;
 const {PROBE_PROFILE,SPEED_PROFILE,hasInternetAccess,runProbeSequence,medianThroughput,aggregateThroughput}=metrics;
 const STORAGE_KEY='phone-status-app-v3', HISTORY_KEY='phone-status-history-v4';
 const defaults={timeoutMs:6000,intervalSec:0,services:[{name:'Cloudflare',url:'https://www.cloudflare.com/'},{name:'Google',url:'https://www.google.com/'},{name:'Microsoft',url:'https://www.microsoft.com/'}]};
-const state={settings:loadJson(STORAGE_KEY,defaults),history:loadJson(HISTORY_KEY,[]),timer:null,checking:false,results:[],lastResult:null,securityResult:null};
+const state={settings:loadSettings(),history:loadHistory(),timer:null,checking:false,results:[],lastResult:null,securityResult:null};
 const $=id=>document.getElementById(id);
 const ids=['hero','overallDot','overallStatus','qualityScore','qualityLabel','lastCheck','testDuration','runProgress','runProgressDot','progressText','fullBtn','quickBtn','shareBtn','settingsBtn','speedProvider','internetPill','internetMetric','internetDetail','latencyPill','latencyMetric','latencyDetail','latencyDelta','jitterPill','jitterMetric','jitterDetail','lossPill','lossMetric','lossDetail','downloadPill','downloadMetric','downloadDetail','downloadDelta','uploadPill','uploadMetric','uploadDetail','uploadDelta','networkPill','networkMetric','networkDetail','batteryPill','batteryMetric','batteryBar','batteryDetail','verdictPill','verdictSummary','gamingVerdict','callsVerdict','streamVerdict','browseVerdict','deviceMetric','deviceGrid','securityPill','securityScore','securitySummary','securityBar','securityList','serviceList','serviceSummary','latencyChart','downloadChart','uploadChart','latencyLatest','downloadLatest','uploadLatest','settingsPanel','closeSettingsBtn','timeoutInput','intervalInput','serviceEditors','addServiceBtn','resetBtn','saveBtn'];
 const els=Object.fromEntries(ids.map(id=>[id,$(id)]));
 function clone(v){return JSON.parse(JSON.stringify(v))} function loadJson(k,f){try{return JSON.parse(localStorage.getItem(k))??clone(f)}catch{return clone(f)}} function saveJson(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}
+function loadHistory() {
+  const saved = loadJson(HISTORY_KEY, []);
+  return Array.isArray(saved) ? saved.filter(entry => entry && typeof entry === 'object') : [];
+}
+function isHttpsEndpoint(value) {
+  if (typeof value !== 'string') return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+function loadSettings() {
+  const saved = loadJson(STORAGE_KEY, defaults);
+  if (!Array.isArray(saved.services) || !saved.services.every(service =>
+    typeof service?.name === 'string' && isHttpsEndpoint(service.url)
+  )) return clone(defaults);
+  return {
+    timeoutMs: clamp(Number(saved.timeoutMs) || defaults.timeoutMs, 1000, 30000),
+    intervalSec: clamp(Number(saved.intervalSec) || 0, 0, 3600),
+    services: saved.services
+  };
+}
+function serviceResultLabel(result) {
+  if (!result) return 'Not checked';
+  if (result.offline) return 'Offline';
+  if (result.ok || result.responded) {
+    return `${result.ok ? 'Healthy' : 'Responded'} · ${Math.round(result.ms)} ms`;
+  }
+  return result.timeout ? 'Timed out' : 'Failed';
+}
 function classForStatus(s){return s==='good'?'good':s==='bad'?'bad':s==='warn'?'warn':''} function setPill(el,text,status=''){el.textContent=text;el.className=`pill ${classForStatus(status)}`.trim()} function nowLabel(){return new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'medium'}).format(new Date())}
 function clamp(n,a,b){return Math.max(a,Math.min(b,n))} function sleep(ms){return new Promise(r=>setTimeout(r,ms))}
 function browserName(){const ua=navigator.userAgent;if(/CriOS/i.test(ua))return'Chrome';if(/FxiOS/i.test(ua))return'Firefox';if(/EdgiOS/i.test(ua))return'Edge';if(/Safari/i.test(ua)&&/Version/i.test(ua))return'Safari';if(/Chrome/i.test(ua))return'Chrome';return'Browser'}
@@ -53,13 +85,39 @@ function renderSecurityAssessment(){
   state.securityResult={score,label,status,checks};
   return state.securityResult;
 }
-function renderServices(results=null){els.serviceList.innerHTML='';state.settings.services.forEach((s,i)=>{const r=results?.[i],item=document.createElement('div');item.className='service-item';const statusClass=r?classForStatus(r.ok?'good':r.timeout?'warn':'bad'):'',text=r?(r.offline?'Offline':r.ok?`${Math.round(r.ms)} ms`:r.timeout?'Timed out':'Failed'):'Waiting';item.innerHTML=`<span class="service-light ${statusClass}"></span><div style="min-width:0"><div class="service-name"></div><div class="service-url"></div></div><div class="service-result">${text}</div>`;item.querySelector('.service-name').textContent=s.name||`Endpoint ${i+1}`;item.querySelector('.service-url').textContent=s.url;els.serviceList.appendChild(item)})}
-async function serviceProbe(url,timeoutMs){const c=new AbortController(),t=setTimeout(()=>c.abort(),timeoutMs),start=performance.now();try{const sep=url.includes('?')?'&':'?';await fetch(`${url}${sep}_status_check=${Date.now()}_${Math.random()}`,{method:'GET',mode:'no-cors',cache:'no-store',signal:c.signal,credentials:'omit',redirect:'follow'});return{ok:true,ms:performance.now()-start}}catch(e){return{ok:false,timeout:e?.name==='AbortError',ms:performance.now()-start,error:e?.message||'Request failed'}}finally{clearTimeout(t)}}
+function renderServices(results=null){els.serviceList.innerHTML='';state.settings.services.forEach((s,i)=>{const r=results?.[i],item=document.createElement('div');item.className='service-item';const statusClass=r?classForStatus(r.ok?'good':r.responded||r.timeout?'warn':'bad'):'',text=serviceResultLabel(r);item.innerHTML=`<span class="service-light ${statusClass}"></span><div style="min-width:0"><div class="service-name"></div><div class="service-url"></div></div><div class="service-result">${text}</div>`;item.querySelector('.service-name').textContent=s.name||`Endpoint ${i+1}`;item.querySelector('.service-url').textContent=s.url;els.serviceList.appendChild(item)})}
+async function serviceProbe(url, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const start = performance.now();
+  try {
+    const target = new URL(url);
+    target.searchParams.set('_status_check', `${Date.now()}_${Math.random()}`);
+    const response = await fetch(target, {
+      mode: target.origin === location.origin ? 'same-origin' : 'no-cors',
+      cache: 'no-store', signal: controller.signal, credentials: 'omit'
+    });
+    return { ok: response.ok, responded: response.type === 'opaque', ms: performance.now() - start };
+  } catch (error) {
+    return { ok: false, timeout: error?.name === 'AbortError', ms: performance.now() - start };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 performance.setResourceTimingBufferSize?.(512);
 function resourceTimingRtt(url){if(!performance.getEntriesByName)return NaN;const target=new URL(url,location.href).href;const entries=performance.getEntriesByName(target,'resource');const last=entries[entries.length-1];if(!last)return NaN;const rtt=last.responseStart-last.requestStart;return Number.isFinite(rtt)&&rtt>=0?rtt:NaN}
 async function latencyProbe(timeoutMs=PROBE_PROFILE.timeoutMs){const c=new AbortController(),t=setTimeout(()=>c.abort(),timeoutMs),start=performance.now(),probeUrl=`/ping.txt?_=${Date.now()}_${Math.random()}`;try{const response=await fetch(probeUrl,{method:'GET',cache:'no-store',signal:c.signal,credentials:'omit'});if(!response.ok)throw new Error(`HTTP ${response.status}`);const body=(await response.text()).trim();if(body!=='ok')throw new Error('Unexpected probe response');const timingRtt=resourceTimingRtt(probeUrl);return Number.isFinite(timingRtt)?{ok:true,ms:timingRtt,source:'timing'}:{ok:true,ms:performance.now()-start,source:'clock'}}catch(e){return{ok:false,timeout:e?.name==='AbortError',ms:performance.now()-start,error:e?.message||'Request failed'}}finally{clearTimeout(t)}}
 async function runNetworkQualityProbe(full){updateProgress(7,'Warming up the latency path…');return runProbeSequence({full,probe:()=>latencyProbe(PROBE_PROFILE.timeoutMs),onMeasured:({index,total})=>updateProgress(10+Math.round(((index+1)/total)*20),`Measuring latency and stability · sample ${index+1} of ${total}`)})}
-async function runServiceChecks(){updateProgress(33,'Checking configured services…');const results=await Promise.all(state.settings.services.map(service=>serviceProbe(service.url,state.settings.timeoutMs)));const reachable=results.filter(result=>result.ok).length;return{results,reachable,total:results.length}}
+async function runServiceChecks(settings) {
+  updateProgress(33, 'Checking configured services…');
+  const results = await Promise.all(settings.services.map(service => serviceProbe(service.url, settings.timeoutMs)));
+  return {
+    results,
+    reachable: results.filter(result => result.ok).length,
+    responded: results.filter(result => result.ok || result.responded).length,
+    total: results.length
+  };
+}
 function latencyStatus(ms){if(!Number.isFinite(ms))return['Unknown','warn'];if(ms<80)return['Excellent','good'];if(ms<180)return['Good','good'];if(ms<350)return['Fair','warn'];return['Poor','bad']} function jitterStatus(ms){if(!Number.isFinite(ms))return['Unknown','warn'];if(ms<10)return['Excellent','good'];if(ms<30)return['Good','good'];if(ms<60)return['Fair','warn'];return['Poor','bad']} function lossStatus(p){if(!Number.isFinite(p))return['Unknown','warn'];if(p===0)return['Excellent','good'];if(p<=5)return['Good','good'];if(p<=15)return['High','warn'];return['Severe','bad']} function speedStatus(m){if(!Number.isFinite(m))return['Unavailable','warn'];if(m>=100)return['Excellent','good'];if(m>=25)return['Fast','good'];if(m>=5)return['Usable','warn'];return['Slow','bad']}
 async function timedDownload(full,rampMs,maxBytesOverride){
   const durationMs=full?SPEED_PROFILE.fullDurationMs:SPEED_PROFILE.quickDurationMs;
@@ -134,28 +192,44 @@ async function timedUpload(full,rampMs,maxBytesOverride){
     try{xhr.send(new Blob([new Uint8Array(size)],{type:'application/octet-stream'}))}catch(e){finish('error')}
   });
   let abortTimer;
-  try{
-    const warmupController=new AbortController(),warmupTimer=setTimeout(()=>warmupController.abort(),10000);
-    try{await post(500000,undefined,warmupController.signal)}catch{}finally{clearTimeout(warmupTimer)}
-    const started=performance.now();
-    abortTimer=setTimeout(()=>controller.abort(),durationMs+20000);
-    while(!failure&&performance.now()-started<durationMs&&bytes<maxBytes){
-      const size=Math.min(SPEED_PROFILE.uploadChunkBytes,maxBytes-bytes);
-      const t0=performance.now();
-      const outcome=await post(size,delta=>{
-        if(startAtMs===null)startAtMs=performance.now();
-        progressCount++;
-        bytes+=delta;
-        chunks.push({atMs:performance.now()-startAtMs,bytes});
-        if(performance.now()-started>=durationMs||bytes>=maxBytes)controller.abort();
+  let reservedBytes = Math.min(500000, Math.floor(maxBytes / 2));
+  let completedBytes = 0;
+  try {
+    if (reservedBytes) await post(reservedBytes);
+    const started = performance.now();
+    abortTimer = setTimeout(() => controller.abort(), durationMs + 20000);
+    while (!failure && performance.now() - started < durationMs && reservedBytes < maxBytes) {
+      const size = Math.min(SPEED_PROFILE.uploadChunkBytes, maxBytes - reservedBytes);
+      reservedBytes += size;
+      const t0 = performance.now();
+      const requestChunks = [];
+      let requestBytes = 0;
+      const outcome = await post(size, delta => {
+        requestBytes = Math.min(size, requestBytes + delta);
+        requestChunks.push({ atMs: performance.now(), bytes: requestBytes });
       });
-      if(outcome==='ok'){transfers.push({bytes:size,sec:(performance.now()-t0)/1000})}
-      else if(outcome==='error'){failure=new Error('Upload request failed')}
+      if (outcome !== 'ok') {
+        failure = new Error('Upload request failed');
+        break;
+      }
+      transfers.push({ bytes: size, sec: (performance.now() - t0) / 1000 });
+      completedBytes += size;
+      if (requestChunks.length) {
+        startAtMs ??= requestChunks[0].atMs;
+        for (const point of requestChunks) {
+          chunks.push({ atMs: point.atMs - startAtMs, bytes: bytes + point.bytes });
+        }
+        bytes += size;
+        progressCount += requestChunks.length;
+      }
     }
-  }finally{clearTimeout(abortTimer)}
-  const mbps=progressCount>3?medianThroughput(chunks,{rampDiscardMs:rampMs}):aggregateThroughput(transfers);
-  if(!Number.isFinite(mbps))throw failure||new Error('Insufficient upload data');
-  return{mbps,bytes};
+  } finally {
+    clearTimeout(abortTimer);
+  }
+  const mbps = progressCount > 3 && bytes === completedBytes
+    ? medianThroughput(chunks,{rampDiscardMs:rampMs}) : aggregateThroughput(transfers);
+  if (!Number.isFinite(mbps)) throw failure || new Error('Insufficient upload data');
+  return { mbps, bytes: completedBytes };
 }
 async function runCloudflareSpeedTests(full,latency,providerLabel='Cloudflare fallback'){
   const rampMs=Number.isFinite(latency)?clamp(latency*2,SPEED_PROFILE.rampDiscardMs,2000):SPEED_PROFILE.rampDiscardMs;
@@ -186,13 +260,13 @@ async function runCloudflareSpeedTests(full,latency,providerLabel='Cloudflare fa
     updateProgress(64,'Testing upload speed…');
     els.uploadMetric.textContent='Testing…';
     setPill(els.uploadPill,'Testing','warn');
-    els.uploadDetail.textContent=`Streaming a ${windowLabel}-second ${providerLabel} upload window…`;
+    els.uploadDetail.textContent=`Measuring successful ${providerLabel} uploads…`;
     const up=await timedUpload(full,rampMs);
     upload=up.mbps;upBytes=up.bytes;
     els.uploadMetric.textContent=`${upload.toFixed(upload>=100?0:1)} Mbps`;
     const [ul,uc]=speedStatus(upload);
     setPill(els.uploadPill,ul,uc);
-    els.uploadDetail.textContent=`${providerLabel} · median sustained rate from streamed uploads totalling ${(upBytes/1e6).toFixed(0)} MB · first ${(rampMs/1000).toFixed(1)} s ramp discarded.`;
+    els.uploadDetail.textContent=`${providerLabel} · measured rate from successful uploads totalling ${(upBytes/1e6).toFixed(0)} MB · first ${(rampMs/1000).toFixed(1)} s ramp discarded.`;
   }catch(e){
     els.uploadMetric.textContent='Unavailable';
     setPill(els.uploadPill,'Failed','warn');
@@ -214,6 +288,16 @@ function renderFastSpeed(result){
   return{download:result.download,upload:result.upload,downBytes:down.bytes,upBytes:up.bytes,provider:'fast',speedProvider:'FAST/Netflix primary'};
 }
 async function runSpeedTests(full,latency){
+  if ((navigator.connection || navigator.mozConnection || navigator.webkitConnection)?.saveData) {
+    els.speedProvider.textContent = 'Speed: skipped (Data Saver)';
+    for (const direction of ['download', 'upload']) {
+      els[direction + 'Metric'].textContent = 'Unavailable';
+      els[direction + 'Detail'].textContent = 'Throughput skipped because Data Saver is on.';
+      setPill(els[direction + 'Pill'], 'Skipped', 'warn');
+    }
+    return { download: NaN, upload: NaN, speedProvider: 'Skipped (Data Saver)' };
+  }
+
   const rampMs=Number.isFinite(latency)?clamp(latency*2,SPEED_PROFILE.rampDiscardMs,2000):SPEED_PROFILE.rampDiscardMs;
   els.downloadMetric.textContent='Testing…';
   els.uploadMetric.textContent='Waiting…';
@@ -246,6 +330,8 @@ function updateProgress(p,text){const x=clamp(p,0,100);els.runProgress.style.cli
 async function runChecks(full=true){
   if(state.checking)return;
   state.checking=true;
+  const runSettings = state.settings;
+  els.shareBtn.disabled = true;
   try{
   const started=performance.now(),previous=state.history[state.history.length-1];
   els.fullBtn.disabled=true;
@@ -262,18 +348,18 @@ async function runChecks(full=true){
   const startedOnline=navigator.onLine!==false;
   const expectedSamples=full?PROBE_PROFILE.fullSamples:PROBE_PROFILE.quickSamples;
   let probe={samples:[],latency:NaN,jitter:NaN,failures:expectedSamples,successes:0,total:expectedSamples,loss:100};
-  let services={results:state.settings.services.map(()=>({ok:false,offline:true,ms:0})),reachable:0,total:state.settings.services.length};
+  let services={results:state.settings.services.map(()=>({ok:false,offline:true,ms:0})),reachable:0,responded:0,total:runSettings.services.length};
   let speed={download:NaN,upload:NaN};
     if(startedOnline){
       probe=await runNetworkQualityProbe(full);
       if(navigator.onLine!==false){
-        services=await runServiceChecks();
-        state.results=services.results;
-        renderServices(services.results);
+        services=await runServiceChecks(runSettings);
+        state.results=state.settings===runSettings?services.results:[];
+        renderServices(state.results);
         speed=await runSpeedTests(full,probe.latency);
       }else{
-        state.results=services.results;
-        renderServices(services.results);
+        state.results=state.settings===runSettings?services.results:[];
+        renderServices(state.results);
         els.speedProvider.textContent='Speed: skipped (offline)';
         els.downloadMetric.textContent='— Mbps';
         els.uploadMetric.textContent='— Mbps';
@@ -283,8 +369,8 @@ async function runChecks(full=true){
         setPill(els.uploadPill,'Offline','bad');
       }
     }else{
-      state.results=services.results;
-      renderServices(services.results);
+      state.results=state.settings===runSettings?services.results:[];
+      renderServices(state.results);
       els.speedProvider.textContent='Speed: skipped (offline)';
       els.downloadMetric.textContent='— Mbps';
       els.uploadMetric.textContent='— Mbps';
@@ -297,9 +383,9 @@ async function runChecks(full=true){
     updateProgress(82,'Calculating connection quality…');
     const browserOnline=navigator.onLine!==false;
     const internetOk=hasInternetAccess(browserOnline,probe.successes,services.reachable);
-    const partial=internetOk&&(probe.failures>0||services.reachable<services.total);
+    const partial=internetOk&&(probe.failures>0||services.responded<services.total);
     els.internetMetric.textContent=internetOk?'Online':'Offline';
-    els.internetDetail.textContent=browserOnline?`${probe.successes}/${probe.total} latency probes and ${services.reachable}/${services.total} services responded.`:'The browser reports that this device is offline.';
+    els.internetDetail.textContent=browserOnline?`${probe.successes}/${probe.total} latency probes and ${services.responded}/${services.total} services responded.`:'The browser reports that this device is offline.';
     setPill(els.internetPill,internetOk?'Connected':'No access',internetOk?(partial?'warn':'good'):'bad');
 
     els.latencyMetric.textContent=Number.isFinite(probe.latency)?`${Math.round(probe.latency)} ms`:'— ms';
@@ -316,7 +402,7 @@ async function runChecks(full=true){
     const [pl,pc]=lossStatus(probe.loss);
     setPill(els.lossPill,pl,pc);
     els.lossDetail.textContent=`${probe.failures} failed of ${probe.total} latency probes. Application-layer approximation.`;
-    setPill(els.serviceSummary,`${services.reachable}/${services.total} services reachable`,services.reachable===services.total?'good':services.reachable>0?'warn':'bad');
+    if (state.settings === runSettings) setPill(els.serviceSummary, `${services.responded}/${services.total} responded`, services.reachable === services.total ? 'good' : services.responded ? 'warn' : 'bad');
 
      const result={time:Date.now(),latency:probe.latency,jitter:probe.jitter,loss:probe.loss,download:speed.download,upload:speed.upload,speedProvider:speed.speedProvider||'Unavailable',internetOk};
     const verdict=renderVerdict(result);
@@ -347,15 +433,16 @@ async function runChecks(full=true){
     state.checking=false;
     els.fullBtn.disabled=false;
     els.quickBtn.disabled=false;
+    els.shareBtn.disabled=false;
   }
 }
 function drawChart(canvas,data,key,suffix){const ctx=canvas.getContext('2d'),ratio=Math.max(1,Math.min(2,window.devicePixelRatio||1)),w=canvas.clientWidth||280,h=110;canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,w,h);ctx.strokeStyle='rgba(255,255,255,.08)';ctx.lineWidth=1;[.25,.5,.75].forEach(f=>{ctx.beginPath();ctx.moveTo(0,h*f);ctx.lineTo(w,h*f);ctx.stroke()});const vals=data.map(d=>d[key]).filter(Number.isFinite);if(vals.length<2){ctx.fillStyle='#9aa8bd';ctx.font='12px system-ui';ctx.textAlign='center';ctx.fillText('Run at least two checks',w/2,h/2+4);return}const max=Math.max(...vals,1)*1.15,min=Math.min(0,...vals),valid=data.filter(d=>Number.isFinite(d[key])),points=valid.map((d,i)=>({x:8+(i/(valid.length-1))*(w-16),y:h-10-((d[key]-min)/(max-min||1))*(h-22)}));const gradient=ctx.createLinearGradient(0,0,w,0);gradient.addColorStop(0,'#67a7ff');gradient.addColorStop(1,'#2ed47a');ctx.strokeStyle=gradient;ctx.lineWidth=2.5;ctx.lineJoin='round';ctx.lineCap='round';ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.stroke();ctx.fillStyle='#f4f7fb';points.forEach(p=>{ctx.beginPath();ctx.arc(p.x,p.y,2.3,0,Math.PI*2);ctx.fill()})}
 function drawAllCharts(){drawChart(els.latencyChart,state.history,'latency','ms');drawChart(els.downloadChart,state.history,'download','Mbps');drawChart(els.uploadChart,state.history,'upload','Mbps');const last=state.history[state.history.length-1];els.latencyLatest.textContent=Number.isFinite(last?.latency)?`${Math.round(last.latency)} ms`:'— ms';els.downloadLatest.textContent=Number.isFinite(last?.download)?`${last.download.toFixed(1)} Mbps`:'— Mbps';els.uploadLatest.textContent=Number.isFinite(last?.upload)?`${last.upload.toFixed(1)} Mbps`:'— Mbps'}
-function buildReport(){const r=state.lastResult,c=navigator.connection||navigator.mozConnection||navigator.webkitConnection,lines=['NETVITALS REPORT',`Generated: ${nowLabel()}`,`Overall: ${els.overallStatus.textContent}`,`Quality: ${r?`${r.score}/100`:'Not checked'}`,`Internet: ${els.internetMetric.textContent}`,`Latency: ${els.latencyMetric.textContent}`,`Jitter: ${els.jitterMetric.textContent}`,`Request loss: ${els.lossMetric.textContent}`,`Speed provider: ${r?.speedProvider||'Not checked'}`,`Download: ${els.downloadMetric.textContent}`,`Upload: ${els.uploadMetric.textContent}`,`Network: ${c?.effectiveType||c?.type||'Not exposed'}`,`Battery: ${els.batteryMetric.textContent}`,`Device: ${els.deviceMetric.textContent}`,`Security signals: ${state.securityResult?`${state.securityResult.score}/100 — ${state.securityResult.label}`:'Not checked'}`,'','USE CASES',`Gaming: ${els.gamingVerdict.textContent}`,`Video calls: ${els.callsVerdict.textContent}`,`Streaming: ${els.streamVerdict.textContent}`,`Browsing: ${els.browseVerdict.textContent}`,'','ENDPOINTS'];state.settings.services.forEach((s,i)=>{const x=state.results[i];lines.push(`${s.name}: ${x?(x.offline?'Offline':x.ok?`Reachable, ${Math.round(x.ms)} ms`:x.timeout?'Timed out':'Failed'):'Not checked'} — ${s.url}`)});lines.push('','Measurement notes:','Latency is a median browser HTTP RTT approximation.','Request loss is an application-layer approximation.','Throughput uses FAST/Netflix Open Connect when available and Cloudflare as an automatic fallback.','Security scoring covers browser-visible signals only.');return lines.join('\n')}
+function buildReport(){const r=state.lastResult,c=navigator.connection||navigator.mozConnection||navigator.webkitConnection,lines=['NETVITALS REPORT',`Generated: ${nowLabel()}`,`Overall: ${els.overallStatus.textContent}`,`Quality: ${r?`${r.score}/100`:'Not checked'}`,`Internet: ${els.internetMetric.textContent}`,`Latency: ${els.latencyMetric.textContent}`,`Jitter: ${els.jitterMetric.textContent}`,`Request loss: ${els.lossMetric.textContent}`,`Speed provider: ${r?.speedProvider||'Not checked'}`,`Download: ${els.downloadMetric.textContent}`,`Upload: ${els.uploadMetric.textContent}`,`Network: ${c?.effectiveType||c?.type||'Not exposed'}`,`Battery: ${els.batteryMetric.textContent}`,`Device: ${els.deviceMetric.textContent}`,`Security signals: ${state.securityResult?`${state.securityResult.score}/100 — ${state.securityResult.label}`:'Not checked'}`,'','USE CASES',`Gaming: ${els.gamingVerdict.textContent}`,`Video calls: ${els.callsVerdict.textContent}`,`Streaming: ${els.streamVerdict.textContent}`,`Browsing: ${els.browseVerdict.textContent}`,'','ENDPOINTS'];state.settings.services.forEach((s,i)=>{const x=state.results[i];lines.push(`${s.name}: ${serviceResultLabel(x)}`)});lines.push('','Measurement notes:','Latency is a median browser HTTP RTT approximation.','Request loss is an application-layer approximation.','Throughput uses FAST/Netflix Open Connect when available and Cloudflare as an automatic fallback.','Security scoring covers browser-visible signals only.');return lines.join('\n')}
 async function shareReport(){const text=buildReport();try{if(navigator.share){await navigator.share({title:'NetVitals Report',text});return}await navigator.clipboard.writeText(text);const old=els.shareBtn.textContent;els.shareBtn.textContent='Copied report';setTimeout(()=>els.shareBtn.textContent=old,1400)}catch(e){if(e?.name!=='AbortError')window.prompt('Copy this report:',text)}}
-function openSettings(){els.timeoutInput.value=state.settings.timeoutMs;els.intervalInput.value=state.settings.intervalSec;renderServiceEditors(state.settings.services);els.settingsPanel.classList.add('open');document.body.style.overflow='hidden'} function closeSettings(){els.settingsPanel.classList.remove('open');document.body.style.overflow=''}
+function openSettings(){els.timeoutInput.value=state.settings.timeoutMs;els.intervalInput.value=state.settings.intervalSec;renderServiceEditors(state.settings.services);els.settingsPanel.showModal();document.body.style.overflow='hidden'} function closeSettings(){els.settingsPanel.close()}
 function renderServiceEditors(services){els.serviceEditors.innerHTML='';services.forEach((s)=>{const row=document.createElement('div');row.className='service-editor';row.innerHTML=`<label>Name<input class="edit-name" value=""></label><label>HTTPS URL<input class="edit-url" type="url" value=""></label><button class="danger-button remove-service" aria-label="Remove endpoint">−</button>`;row.querySelector('.edit-name').value=s.name;row.querySelector('.edit-url').value=s.url;row.querySelector('.remove-service').addEventListener('click',()=>row.remove());els.serviceEditors.appendChild(row)})}
-function collectServices(){return[...els.serviceEditors.querySelectorAll('.service-editor')].map((row,i)=>({name:row.querySelector('.edit-name').value.trim()||`Endpoint ${i+1}`,url:row.querySelector('.edit-url').value.trim()})).filter(s=>/^https:\/\//i.test(s.url))}
+function collectServices(){return[...els.serviceEditors.querySelectorAll('.service-editor')].map((row,i)=>({name:row.querySelector('.edit-name').value.trim()||`Endpoint ${i+1}`,url:row.querySelector('.edit-url').value.trim()})).filter(s=>isHttpsEndpoint(s.url))}
 function scheduleAutoRefresh(){clearInterval(state.timer);state.timer=null;if(state.settings.intervalSec>0)state.timer=setInterval(()=>runChecks(false),Math.max(5,state.settings.intervalSec)*1000)}
-els.fullBtn.addEventListener('click',()=>runChecks(true));els.quickBtn.addEventListener('click',()=>runChecks(false));els.shareBtn.addEventListener('click',shareReport);els.settingsBtn.addEventListener('click',openSettings);els.closeSettingsBtn.addEventListener('click',closeSettings);els.settingsPanel.addEventListener('click',e=>{if(e.target===els.settingsPanel)closeSettings()});els.addServiceBtn.addEventListener('click',()=>{const current=collectServices();current.push({name:'New service',url:'https://'});renderServiceEditors(current)});els.resetBtn.addEventListener('click',()=>{state.settings=clone(defaults);els.timeoutInput.value=state.settings.timeoutMs;els.intervalInput.value=state.settings.intervalSec;renderServiceEditors(state.settings.services)});els.saveBtn.addEventListener('click',()=>{const services=collectServices();state.settings={timeoutMs:Math.min(30000,Math.max(1000,Number(els.timeoutInput.value)||defaults.timeoutMs)),intervalSec:Math.min(3600,Math.max(0,Number(els.intervalInput.value)||0)),services:services.length?services:clone(defaults.services)};saveJson(STORAGE_KEY,state.settings);renderServices();renderSecurityAssessment();scheduleAutoRefresh();closeSettings()});window.addEventListener('online',()=>{updateNetworkInfo();runChecks(false)});window.addEventListener('offline',()=>{updateNetworkInfo();els.overallStatus.textContent='Device is offline';els.overallDot.className='overall-dot bad';els.internetMetric.textContent='Offline';setPill(els.internetPill,'No access','bad')});window.addEventListener('resize',()=>{detectDevice();drawAllCharts()});window.addEventListener('orientationchange',()=>setTimeout(detectDevice,150));const connection=navigator.connection||navigator.mozConnection||navigator.webkitConnection;connection?.addEventListener?.('change',updateNetworkInfo);
+els.fullBtn.addEventListener('click',()=>runChecks(true));els.quickBtn.addEventListener('click',()=>runChecks(false));els.shareBtn.addEventListener('click',shareReport);els.settingsBtn.addEventListener('click',openSettings);els.closeSettingsBtn.addEventListener('click',closeSettings);els.settingsPanel.addEventListener('close',()=>{document.body.style.overflow=''});els.settingsPanel.addEventListener('click',e=>{if(e.target===els.settingsPanel)closeSettings()});els.addServiceBtn.addEventListener('click',()=>{const current=collectServices();current.push({name:'New service',url:'https://'});renderServiceEditors(current)});els.resetBtn.addEventListener('click',()=>{els.timeoutInput.value=defaults.timeoutMs;els.intervalInput.value=defaults.intervalSec;renderServiceEditors(defaults.services)});els.saveBtn.addEventListener('click',()=>{const services=collectServices();state.settings={timeoutMs:Math.min(30000,Math.max(1000,Number(els.timeoutInput.value)||defaults.timeoutMs)),intervalSec:Math.min(3600,Math.max(0,Number(els.intervalInput.value)||0)),services:services.length?services:clone(defaults.services)};saveJson(STORAGE_KEY,state.settings);state.results=[];renderServices();setPill(els.serviceSummary,'Not checked');renderSecurityAssessment();scheduleAutoRefresh();closeSettings()});window.addEventListener('online',()=>{updateNetworkInfo();runChecks(false)});window.addEventListener('offline',()=>{updateNetworkInfo();els.overallStatus.textContent='Device is offline';els.overallDot.className='overall-dot bad';els.internetMetric.textContent='Offline';setPill(els.internetPill,'No access','bad')});window.addEventListener('resize',()=>{detectDevice();drawAllCharts()});window.addEventListener('orientationchange',()=>setTimeout(detectDevice,150));const connection=navigator.connection||navigator.mozConnection||navigator.webkitConnection;connection?.addEventListener?.('change',updateNetworkInfo);
 detectDevice();updateNetworkInfo();updateBattery();renderSecurityAssessment();renderServices();drawAllCharts();scheduleAutoRefresh();

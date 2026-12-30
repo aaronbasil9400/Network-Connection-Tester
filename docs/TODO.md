@@ -176,7 +176,7 @@ Test thoroughly before enforcing.
 ### [ ] Automate cache-version management
 
 Currently developers must coordinate:
-- asset query-string versions (currently `site.css?v=6`, `app.js?v=9`)
+- asset query-string versions (currently `site.css?v=7`, `app.js?v=10`)
 - service-worker cache name
 - precache URLs
 
@@ -261,13 +261,13 @@ changes, and documentation sync per `AGENTS.md`.
   Shipped 2026-08-29 (ADR-025). Direct browser discovery and validated Netflix
   OCA targets use adaptive 1–8 workers, 150 ms progress snapshots, a five-
   snapshot moving average, six-measurement/2% stability acceptance, and a
-  cumulative 1 GB FAST-attempt cap. Discovery, CORS, target, progress, and
+  cumulative 250 MB FAST-attempt cap. Discovery, CORS, target, progress, and
   stability failures automatically use the Cloudflare path without a provider
   selection. The current production CORS policy blocks `https://netvitals.net`,
   so production currently exercises the fallback.
 
 - [ ] **Revisit the total click data budget**
-  FAST has a cumulative 1 GB cap, while a failed FAST attempt can still be
+  FAST has a cumulative 250 MB cap, while a failed FAST attempt can still be
   followed by the Cloudflare fallback's separate per-direction caps. If FAST
   becomes available on production, decide whether one aggregate budget should
   cover both attempts.

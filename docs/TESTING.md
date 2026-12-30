@@ -54,7 +54,7 @@ Any change to measurement semantics must update tests intentionally.
 - five-snapshot moving-average throughput
 - six-measurement/2% stability stopping
 - 1–8 worker scaling thresholds
-- cumulative 1 GB attempt cap with progress XHRs
+- cumulative 250 MB attempt cap with progress XHRs
 - live progress accounting and rollback of failed transfers
 - no-progress target quarantine and target failover
 - rejection of unstable or provider-mismatched results
@@ -258,8 +258,8 @@ Do not add tests for browser-invisible router/Wi-Fi properties.
 
 After changing core assets:
 - bump cache/asset versions together,
-- current Vitals Monitor core versions are `netvitals-v10`, `site.css?v=6`, and
-  `app.js?v=9` (with `metrics.js?v=6` and `fast.js?v=1` unchanged),
+- current Vitals Monitor core versions are `netvitals-v11`, `site.css?v=7`, and
+  `app.js?v=10` (with `metrics.js?v=6` and `fast.js?v=2` unchanged),
 - unregister old worker or test upgrade from previous version,
 - verify new worker activates,
 - verify offline shell still works,

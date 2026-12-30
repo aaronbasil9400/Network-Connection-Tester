@@ -25,7 +25,7 @@ test('FAST profile protects the adaptive run and cumulative data budget', () => 
     movingAverageWindow: 5,
     requestTimeoutMs: 9000,
     requestBytes: 26214400,
-    maxBytes: 1000000000,
+    maxBytes: 250000000,
     minMeasuredBytes: 1048576
   });
 });

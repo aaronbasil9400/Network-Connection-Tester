@@ -7,7 +7,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/assets/icons/favicon.svg" type="image/svg+xml"><link rel="icon" href="/assets/icons/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png">
-<link rel="stylesheet" href="/assets/css/site.css?v=6">
+<link rel="stylesheet" href="/assets/css/site.css?v=7">
 <script src="/assets/js/config.js"></script><script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-4936629245103906" crossorigin="anonymous"></script><link rel="canonical" href="https://netvitals.net/"><meta property="og:type" content="website"><meta property="og:title" content="NetVitals – Internet Diagnostic"><meta property="og:description" content="Test internet speed, latency, jitter, request loss and browser-visible security signals."><meta property="og:url" content="https://netvitals.net/"><meta property="og:image" content="https://netvitals.net/assets/icons/icon-512.png"><meta name="twitter:card" content="summary"><script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"NetVitals","applicationCategory":"UtilitiesApplication","operatingSystem":"Any","url":"https://netvitals.net/","description":"Browser-based internet connection diagnostic for speed, latency, jitter and request loss."}</script></head><body><nav class="site-nav" aria-label="Primary navigation">
 <a class="brand" href="/"><span class="brand-mark">NV</span><span>NetVitals</span></a>
 <div class="nav-links"><a href="/#diagnostic-tool">Test</a><a href="/how-it-works/">How it works</a><a href="/about/">About</a><a href="/privacy/">Privacy</a><a href="/contact/">Contact</a></div>
@@ -39,12 +39,13 @@
       </div>
       <span class="ecg-dot" id="runProgressDot"></span>
     </div>
-    <div class="progress-text" id="progressText">Choose a quick check or full diagnostic.</div>
+    <div class="progress-text" id="progressText" role="status">Choose a quick check or full diagnostic.</div>
     <div class="controls">
       <button class="primary-button" id="fullBtn">Full diagnostic</button>
       <button class="secondary-button" id="quickBtn">Quick check</button>
-      <button class="secondary-button share-button" id="shareBtn">Share report</button>
+      <button class="secondary-button share-button" id="shareBtn" aria-describedby="shareNote">Share report</button>
     </div>
+    <p class="share-note" id="shareNote">Shared reports include endpoint names and results, with URLs omitted.</p>
   </section>
 
   <section class="grid">
@@ -96,14 +97,14 @@
   <p class="footer">Request-loss is an application-layer approximation, not ICMP packet loss. Security scoring covers only browser-visible signals; it cannot inspect Wi-Fi encryption, router configuration, DNS integrity, LAN devices, open ports or malware.</p>
 </main>
 
-<div class="settings" id="settingsPanel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+<dialog class="settings" id="settingsPanel" aria-labelledby="settingsTitle">
   <section class="sheet"><div class="sheet-handle"></div><div class="sheet-header"><h2 id="settingsTitle">Check settings</h2><button class="icon-button" id="closeSettingsBtn" aria-label="Close settings">✕</button></div>
     <div class="form-grid"><label>Request timeout (milliseconds)<input id="timeoutInput" type="number" min="1000" max="30000" step="500" inputmode="numeric"></label><label>Auto-refresh interval (seconds, 0 = off)<input id="intervalInput" type="number" min="0" max="3600" step="5" inputmode="numeric"></label></div>
     <h3 style="margin:20px 0 10px;font-size:1rem">Endpoints</h3><div id="serviceEditors" class="form-grid"></div><button class="secondary-button" id="addServiceBtn" style="width:100%;margin-top:10px">＋ Add endpoint</button>
     <div class="sheet-actions"><button class="secondary-button" id="resetBtn">Reset</button><button class="primary-button" id="saveBtn">Save settings</button></div>
-    <p class="privacy-note">Settings and history are stored in localStorage on this device. Endpoint requests are sent directly from the browser. HTTPS endpoints are recommended.</p>
+    <p class="privacy-note">Settings and history are stored in localStorage on this device. Endpoint requests are sent directly from the browser. Endpoints must use HTTPS.</p>
   </section>
-</div>
+</dialog>
 
 <section class="info-section" aria-label="Understanding your connection results">
 <article class="content-card"><h2>Understand your connection</h2><p>NetVitals measures browser-visible internet performance without installing an app. The full diagnostic samples endpoint response times, estimates jitter and request loss, tests download and upload throughput, and combines those signals into a practical quality score.</p><p><strong>About latency:</strong> this is browser HTTP round-trip time to NetVitals&rsquo; hosting path. It can differ substantially from ICMP ping, a nearby game server, an Ookla server, or your ISP gateway because each uses a different route and measurement method.</p><p><strong>Important:</strong> request loss is an application-layer approximation, not an ICMP packet-loss test. Browser security signals also cannot inspect Wi-Fi encryption, your router, open ports, DNS integrity, LAN devices, or malware.</p></article>
@@ -116,4 +117,4 @@
 <a class="guide-link" href="/guides/how-speed-tests-work/"><strong>How speed tests work</strong><span>Why different test sizes and servers produce different results.</span></a>
 </div></article>
 <div class="ad-slot" aria-label="Advertisement"><ins class="adsbygoogle" style="display:block" data-ad-format="auto" data-full-width-responsive="true"></ins></div>
-</section><footer class="site-footer"><div class="footer-links"><a href="/about/">About</a><a href="/how-it-works/">How it works</a><a href="/privacy/">Privacy</a><a href="/terms/">Terms</a><a href="/contact/">Contact</a></div><div>© <span id="year"></span> NetVitals. Developed by Aaron Basil Raj. Browser-based network diagnostics. Measurements are estimates and should not be treated as a security audit.</div></footer><script>document.getElementById('year').textContent=new Date().getFullYear()</script><script src="/assets/js/metrics.js?v=6"></script><script src="/assets/js/fast.js?v=1"></script><script src="/assets/js/app.js?v=9"></script><script src="/assets/js/ads.js" defer></script><script src="/assets/js/pwa.js" defer></script></body></html>
+</section><footer class="site-footer"><div class="footer-links"><a href="/about/">About</a><a href="/how-it-works/">How it works</a><a href="/privacy/">Privacy</a><a href="/terms/">Terms</a><a href="/contact/">Contact</a></div><div>© <span id="year"></span> NetVitals. Developed by Aaron Basil Raj. Browser-based network diagnostics. Measurements are estimates and should not be treated as a security audit.</div></footer><script>document.getElementById('year').textContent=new Date().getFullYear()</script><script src="/assets/js/metrics.js?v=6"></script><script src="/assets/js/fast.js?v=2"></script><script src="/assets/js/app.js?v=10"></script><script src="/assets/js/ads.js" defer></script><script src="/assets/js/pwa.js" defer></script></body></html>

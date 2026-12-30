@@ -60,7 +60,7 @@ Percentage of measured `/ping.txt` requests that fail.
 This is **application-layer request loss**, not raw packet loss.
 
 ### Download / upload
-The diagnostic first attempts direct browser transfers to validated Netflix Open Connect targets discovered through `api.fast.com`. The primary path starts with one worker, grows to at most eight workers from aggregate-speed thresholds, samples progress every 150 ms, and stops after a stable estimate or its bounded duration. It requires stable progress-based estimates in both directions and caps the combined FAST attempt at 1 GB.
+The diagnostic first attempts direct browser transfers to validated Netflix Open Connect targets discovered through `api.fast.com`. The primary path starts with one worker, grows to at most eight workers from aggregate-speed thresholds, samples progress every 150 ms, and stops after a stable estimate or its bounded duration. It requires stable progress-based estimates in both directions and caps the combined FAST attempt at 250 MB.
 
 If discovery, CORS, target health, browser progress, or stability checks fail, the same user action continues automatically with the Cloudflare fallback. Cloudflare uses a 4 s (Quick) or 8 s (Full) fixed-duration window, four parallel download streams, streamed upload progress, an adaptive ramp discard (`clamp(2 × median latency, 500, 2000)` ms), and a 250 MB cap per direction. The selected provider is shown in the result and report; values from different providers are not compared as if they used the same route.
 
@@ -96,7 +96,7 @@ stability-based profile shown in the additional rows.
 | FAST maximum duration | 12 s | 30 s |
 | FAST stable-after threshold | 7 s | 7 s |
 | FAST worker range | 1–8 | 1–8 |
-| FAST cumulative attempt cap | 1 GB | 1 GB |
+| FAST cumulative attempt cap | 250 MB | 250 MB |
 | Cloudflare fallback cap | 250 MB per direction | 250 MB per direction |
 
 Warm-ups are discarded from latency, jitter and request-loss calculations. The FAST path uses progress-driven stability; the Cloudflare fallback uses one discarded warm-up transfer per direction and excludes the adaptive ramp-up period (`clamp(2 × median latency, 500, 2000)` ms) from its measured window.
