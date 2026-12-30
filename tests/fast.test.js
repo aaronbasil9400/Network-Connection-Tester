@@ -210,7 +210,9 @@ test('FAST transfer runner stays under its cumulative cap and reaches a stable r
   assert.ok(result.uploadResult.progressEvents > 0);
   assert.ok(result.bytes <= profile.maxBytes);
   assert.ok(requests.length > 0);
-  assert.ok(requests.reduce((total, request) => total + request.size, 0) <= profile.maxBytes);
+  const requestedBytes = requests.reduce((total, request) => total + request.size, 0);
+  assert.equal(requestedBytes, result.downloadResult.reservedBytes + result.uploadResult.reservedBytes);
+  assert.ok(requestedBytes <= profile.maxBytes);
 });
 
 test('FAST quarantines targets that complete without browser progress events', async () => {
@@ -225,11 +227,12 @@ test('FAST quarantines targets that complete without browser progress events', a
     quickMaxDurationMs: 80,
     requestTimeoutMs: 100,
     requestBytes: 100,
-    maxBytes: 100000,
+    maxBytes: 150,
     minMeasuredBytes: 100,
     minStableMeasurements: 1,
     stabilityDeltaPercent: 100
   };
+  const requestedSizes = [];
   const xhrFactory = () => {
     const xhr = { upload: {}, status: 0, response: null };
     let timer;
@@ -238,6 +241,7 @@ test('FAST quarantines targets that complete without browser progress events', a
     xhr.setRequestHeader = () => {};
     xhr.send = body => {
       const size = xhr.method === 'POST' ? body.size : Number(xhr.url.match(/\/range\/0-(\d+)/)?.[1]) + 1;
+      requestedSizes.push(size);
       timer = setTimeout(() => {
         xhr.status = 200;
         xhr.response = { size };
@@ -265,8 +269,9 @@ test('FAST quarantines targets that complete without browser progress events', a
       }),
       xhrFactory
     }),
-    error => error.code === 'download-unstable'
+    error => error.code === 'download-unstable' && error.bytesUsed === 150 && error.downloadResult.bytes === 0
   );
+  assert.deepEqual(requestedSizes, [100, 50]);
 });
 
 test('FAST quarantines a failed target after partial progress and uses the next target', async () => {
@@ -295,7 +300,7 @@ test('FAST quarantines a failed target after partial progress and uses the next 
     xhr.setRequestHeader = () => {};
     xhr.send = body => {
       const size = xhr.method === 'POST' ? body.size : Number(xhr.url.match(/\/range\/0-(\d+)/)?.[1]) + 1;
-      requests.push({ method: xhr.method, url: xhr.url });
+      requests.push({ method: xhr.method, url: xhr.url, size });
       if (xhr.url.includes('//one.')) {
         timer = setTimeout(() => {
           const event = { loaded: Math.min(200, size), lengthComputable: true };
@@ -348,4 +353,10 @@ test('FAST quarantines a failed target after partial progress and uses the next 
   assert.ok(result.downloadResult.progressEvents > 0);
   assert.ok(result.uploadResult.progressEvents > 0);
   assert.ok(requests.some(request => request.url.includes('//two.')));
+  for (const [method, phase] of [['GET', result.downloadResult], ['POST', result.uploadResult]]) {
+    const requested = requests.filter(request => request.method === method)
+      .reduce((total, request) => total + request.size, 0);
+    assert.equal(phase.reservedBytes, requested);
+    assert.ok(phase.reservedBytes - phase.bytes >= profile.requestBytes);
+  }
 });

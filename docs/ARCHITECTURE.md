@@ -232,8 +232,9 @@ without loading FAST.com code or telemetry:
 5. Stop after at least seven seconds when six recent estimates remain within
    2%, or at the Quick 12-second / Full 30-second maximum.
 6. Accept the result only when both download and upload are finite, stable,
-   and progress-based. A cumulative 250 MB cap covers both directions of the
-   FAST attempt.
+   and progress-based. The 250 MB cap covers both directions of the FAST
+   attempt. Each request reserves its size before transfer, including requests
+   that later fail or report no progress.
 
 Each request is limited to 25 MiB, active request sizes reserve the remaining
 FAST budget before starting, and progress is fed into the estimator as it
@@ -378,13 +379,15 @@ The storage-key names are legacy implementation identifiers; changing them can r
 ## PWA cache
 
 Current cache:
-`netvitals-v11`
+`netvitals-v12`
 
 Core versioned assets:
 - `site.css?v=7`
 - `metrics.js?v=6`
-- `fast.js?v=2`
+- `fast.js?v=3`
 - `app.js?v=10`
+
+The worker bypasses service probes carrying `_status_check` so the network response determines the result and probe URLs stay out of Cache Storage.
 
 A release that changes these files should update cache/versioning consistently.
 

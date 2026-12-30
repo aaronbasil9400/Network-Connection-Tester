@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 
 const appPath = path.join(__dirname, '..', 'assets', 'js', 'app.js');
 const source = fs.readFileSync(appPath, 'utf8');
@@ -187,4 +188,34 @@ test('opaque service response is reported separately and cache busting precedes 
   assert.equal(result.responded, true);
   assert.ok(requested.searchParams.get('_status_check'));
   assert.equal(requested.searchParams.get('existing'), '1');
+});
+
+
+test('service worker leaves diagnostic GETs to the network when the app shell is cached', async () => {
+  const listeners = new Map();
+  const origin = 'https://netvitals.net';
+  const offlineError = new Error('offline');
+  const workerPath = path.join(__dirname, '..', 'service-worker.js');
+  vm.runInNewContext(fs.readFileSync(workerPath, 'utf8'), {
+    URL,
+    location: { origin },
+    self: { addEventListener: (name, listener) => listeners.set(name, listener) },
+    fetch: async () => { throw offlineError; },
+    caches: {
+      match: async key => key === '/' ? { status: 200 } : undefined
+    }
+  });
+
+  const dispatch = pathname => {
+    let response;
+    listeners.get('fetch')({
+      request: { url: origin + pathname, method: 'GET' },
+      respondWith: promise => { response = promise; }
+    });
+    return response;
+  };
+
+  assert.equal((await dispatch('/about/')).status, 200);
+  assert.equal(dispatch('/check?private=synthetic&_status_check=123'), undefined);
+  assert.equal(dispatch('/ping.txt?t=123'), undefined);
 });
