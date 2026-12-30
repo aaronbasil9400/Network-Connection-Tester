@@ -143,7 +143,7 @@ Role:
 PWA caching/fallback.
 
 Important:
-- `/ping.txt` bypass
+- `/ping.txt` and service-probe bypass
 - core cache version
 - precache list
 

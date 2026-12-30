@@ -69,7 +69,7 @@ Owns the direct, browser-visible FAST/Netflix Open Connect integration:
 - adaptive 1–8 worker transfers
 - moving-average progress and stability checks
 - target failure handling
-- cumulative 1 GB FAST-attempt data cap
+- cumulative 250 MB FAST-attempt data cap
 
 The discovery endpoint is an undocumented third-party dependency. If it is
 unavailable, unstable, or blocked by CORS, `app.js` must use Cloudflare without
@@ -117,7 +117,7 @@ Current measurements are:
 - **Jitter:** mean absolute difference between consecutive successful measured latency samples.
 - **Request loss:** percentage of measured `/ping.txt` requests that fail.
 - **Download/upload:** FAST/Netflix Open Connect browser transfers when discovery, CORS, target health, progress, and stability checks succeed; otherwise Cloudflare browser transfers are used automatically as a fallback. The selected provider is recorded and reported.
-- **Service checks:** browser `no-cors` fetch reachability checks to configured HTTPS endpoints.
+- **Service checks:** cache-busted HTTPS requests. Opaque cross-origin replies indicate a response, and same-origin replies can also verify HTTP status.
 - **Security score:** only browser-visible page/context signals.
 
 Do not rename these into stronger claims.
@@ -150,7 +150,7 @@ The Cloudflare fallback profile is defined in `metrics.js` as `SPEED_PROFILE`:
 - data caps: 250 MB (Quick) and 250 MB (Full) — whichever limit ends the phase first
 - one warm-up transfer per direction, discarded from the result
 
-Download measures a fixed-duration window across parallel streams; the clock starts at the first received byte on any stream, so connection setup is excluded. The reported value is the median of per-second sustained rates across those streams, not single-flow throughput. Upload streams via `XMLHttpRequest` `upload.onprogress` into the same cumulative byte timeline, aborts the in-flight body when the window or cap elapses, and reports the median of per-second sustained rates; it falls back to `aggregateThroughput` when progress events never fire.
+Download measures a fixed-duration window across parallel streams; the clock starts at the first received byte on any stream, so connection setup is excluded. The reported value is the median of per-second sustained rates across those streams, not single-flow throughput. Upload streams via `XMLHttpRequest` `upload.onprogress` into the same cumulative byte timeline, reserves payload sizes before sending and only samples successful requests. It stops starting requests when the window or cap is reached and uses `aggregateThroughput` when the progress timeline is incomplete.
 
 Steady-state math (`steadyStateThroughput`, `medianThroughput`, `aggregateThroughput`) lives in `metrics.js` and is unit-tested in `tests/metrics.test.js`.
 
@@ -165,7 +165,7 @@ Defined in `fast.js`:
 - stability: six recent measurements within 2%, after at least 7 seconds
 - maximum duration: 12 seconds Quick, 30 seconds Full
 - request size: 25 MB range requests with an inclusive-byte correction
-- cumulative FAST attempt cap: 1 GB across download and upload
+- cumulative FAST attempt cap: 250 MB across download and upload, reserved at request start and never refunded
 - requests use only validated HTTPS `*.nflxvideo.net` targets
 
 FAST results are accepted only when both directions produce finite, stable
@@ -253,7 +253,7 @@ Preserve unless deliberately redesigning:
 
 - Static site; no backend required for core diagnostics.
 - Latency probe is same-origin `/ping.txt`.
-- `ping.txt` must bypass the service worker.
+- `ping.txt` and service probes marked with `_status_check` must bypass the service worker.
 - `ping.txt` must have no-store cache headers.
 - Service-check timings must not feed latency/jitter/loss.
 - Metrics module loads before `app.js`.
@@ -271,7 +271,7 @@ Preserve unless deliberately redesigning:
 
 ## Cache/version discipline
 
-`site.css` uses asset version `v=6`, `metrics.js` uses `v=6`, `fast.js` uses `v=1`, `app.js` uses `v=9`, and the service-worker cache is `netvitals-v10`. Bump versions per changed file; do not let a changed file keep an old query string.
+`site.css` uses asset version `v=7`, `metrics.js` uses `v=6`, `fast.js` uses `v=3`, `app.js` uses `v=10`, and the service-worker cache is `netvitals-v12`. Bump versions per changed file; do not let a changed file keep an old query string.
 
 When changing cached core CSS/JS:
 

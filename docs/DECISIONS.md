@@ -288,7 +288,7 @@ The single Quick/Full diagnostic flow attempts direct browser throughput against
 Netflix Open Connect targets discovered through `api.fast.com`. It accepts the
 FAST result only when discovery, HTTPS target validation, progress collection,
 worker execution, and stability checks all succeed in both directions. The
-combined FAST attempt is capped at 1 GB.
+combined FAST attempt is capped at 250 MB.
 
 If discovery, CORS, target health, browser progress, duration, or stability
 checks fail, the same user action runs the existing Cloudflare throughput path.
@@ -311,7 +311,7 @@ Trade-offs accepted:
 - Provider results are route-specific and are not exact substitutes for one
   another or for a laboratory measurement.
 - A failed FAST attempt can consume data before fallback; the FAST attempt has
-  its own hard 1 GB cap and the fallback retains its existing per-direction
+  its own hard 250 MB cap and the fallback retains its existing per-direction
   safety caps.
 - The community `fast-cli` is not an alternative browser adapter: it runs
   Node.js/Puppeteer on the command host. A backend using it would measure the
@@ -350,7 +350,7 @@ no measurement, scoring, verdict, security, storage, or report wording changes.
 
 Consequence:
 - `site.css` and `app.js` change, so their cache/query versions bump
-  (`site.css?v=6`, `app.js?v=9`, service worker `netvitals-v10`).
+  (`site.css?v=7`, `app.js?v=10`, service worker `netvitals-v11`).
 - `validate_site.py` hardcoded version strings are updated in the same change.
 - The retired clichés (blue gradient buttons, glassmorphism blur, neon glows) are
   intentionally excluded and guarded by the visual test matrix in `TESTING.md`.

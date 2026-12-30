@@ -134,9 +134,7 @@ Default configured services:
 - Google
 - Microsoft
 
-`serviceProbe()` performs a cache-busted `no-cors` GET.
-
-The check is a pragmatic browser reachability signal, not an HTTP status/content validation.
+`serviceProbe()` performs a cache-busted GET. Same-origin checks verify the HTTP status. Cross-origin checks use `no-cors` and label opaque replies “Responded” without treating them as verified health.
 
 Service checks are kept separate from the dedicated latency sequence.
 
@@ -206,7 +204,7 @@ https://speed.cloudflare.com/__up
 Upload streams a continuous body via `XMLHttpRequest` and reads `upload.onprogress` to build the same cumulative byte timeline:
 
 1. one discarded warm-up POST,
-2. sequential 32 MB `xhr.send` bodies whose `upload.onprogress` deltas append into the timeline until the window elapses or the cap is reached (the in-flight body is aborted mid-stream when either bound is hit),
+2. sequential XHR bodies up to 32 MiB, with each payload reserved against the budget before sending. The window limits when another request can start. Only successful requests contribute progress samples or completed bytes,
 3. the same adaptive ramp discard and per-second median as download.
 
 If progress events never fire (e.g., a browser/environment that suppresses them), upload falls back to `aggregateThroughput` over the completed POSTs.
@@ -214,7 +212,7 @@ If progress events never fire (e.g., a browser/environment that suppresses them)
 ### Stability controls
 
 - 600 ms settle pause before the download phase and between download/upload phases.
-- A watchdog abort timer (`window + 20 s`) bounds the whole phase; partial data is still reported when the abort lands after enough bytes were transferred.
+- Each request has a 10-second timeout. The phase also has a watchdog, and timed-out requests contribute no measurement samples.
 - Data caps keep mobile usage bounded even on very fast connections.
 
 ### FAST/Netflix primary profile
@@ -234,8 +232,9 @@ without loading FAST.com code or telemetry:
 5. Stop after at least seven seconds when six recent estimates remain within
    2%, or at the Quick 12-second / Full 30-second maximum.
 6. Accept the result only when both download and upload are finite, stable,
-   and progress-based. A cumulative 1 GB cap covers both directions of the
-   FAST attempt.
+   and progress-based. The 250 MB cap covers both directions of the FAST
+   attempt. Each request reserves its size before transfer, including requests
+   that later fail or report no progress.
 
 Each request is limited to 25 MiB, active request sizes reserve the remaining
 FAST budget before starting, and progress is fed into the estimator as it
@@ -380,13 +379,15 @@ The storage-key names are legacy implementation identifiers; changing them can r
 ## PWA cache
 
 Current cache:
-`netvitals-v10`
+`netvitals-v12`
 
 Core versioned assets:
-- `site.css?v=6`
+- `site.css?v=7`
 - `metrics.js?v=6`
-- `fast.js?v=1`
-- `app.js?v=9`
+- `fast.js?v=3`
+- `app.js?v=10`
+
+The worker bypasses service probes carrying `_status_check` so the network response determines the result and probe URLs stay out of Cache Storage.
 
 A release that changes these files should update cache/versioning consistently.
 

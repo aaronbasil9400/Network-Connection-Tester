@@ -25,7 +25,7 @@
     movingAverageWindow: 5,
     requestTimeoutMs: 9000,
     requestBytes: 26214400,
-    maxBytes: 1000000000,
+    maxBytes: 250000000,
     minMeasuredBytes: 1048576
   });
 
@@ -296,7 +296,6 @@
     const startedAt = clock();
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const activeXhrs = new Set();
-    const activeReservations = new Map();
     const badTargets = new Set();
     const snapshots = [];
     const speeds = [];
@@ -305,6 +304,7 @@
     let activeWorkers = 0;
     let maxWorkers = 0;
     let totalBytes = 0;
+    let reservedBytes = 0;
     let firstByteAt = null;
     let lastSnapshotAt = null;
     let lastSnapshotBytes = 0;
@@ -358,7 +358,9 @@
       return null;
     };
     const maybeComplete = () => {
-      if (activeWorkers !== 0 || !stopped) return;
+      if (activeWorkers !== 0) return;
+      if (reservedBytes >= maxBytes) stop('cap');
+      if (!stopped) return;
       clearInterval(ticker);
       const durationMs = firstByteAt === null ? 0 : Math.max(0, clock() - firstByteAt);
       const mbps = movingAverage(snapshots, profile.movingAverageWindow);
@@ -367,6 +369,7 @@
         stable,
         mbps,
         bytes: totalBytes,
+        reservedBytes,
         durationSec: durationMs / 1000,
         samples: speeds.length,
         progressEvents,
@@ -376,23 +379,15 @@
       });
     };
     const workerLoop = async () => {
-      while (!stopped) {
+      while (!stopped && reservedBytes < maxBytes) {
         const target = pickTarget();
         if (!target) {
           stop('targets');
           break;
         }
-        const remaining = maxBytes - totalBytes;
-        const available = remaining - [...activeReservations.values()].reduce((total, reserved) => total + reserved, 0);
-        if (available <= 0) {
-          stop('cap');
-          break;
-        }
-        const size = Math.min(profile.requestBytes, available);
-        if (size <= 0) {
-          stop('cap');
-          break;
-        }
+        const size = Math.min(profile.requestBytes, maxBytes - reservedBytes);
+        // Failed and unreported transfers can still consume their full payload.
+        reservedBytes += size;
         const result = await requestTransfer({
           direction,
           target,
@@ -404,8 +399,8 @@
           onRollback: rollbackBytes,
           onFailure: resetMeasurement,
           signal: controller?.signal,
-          registerXhr: xhr => { activeXhrs.add(xhr); activeReservations.set(xhr, size); },
-          unregisterXhr: xhr => { activeXhrs.delete(xhr); activeReservations.delete(xhr); }
+          registerXhr: xhr => activeXhrs.add(xhr),
+          unregisterXhr: xhr => activeXhrs.delete(xhr)
         });
         if (stopped || result.reason === 'stopped') break;
         if (result.ok || (result.reason === 'network' && result.bytes > 0)) {
@@ -435,11 +430,6 @@
         maybeComplete();
         return;
       }
-      if (totalBytes >= maxBytes) {
-        stop('cap');
-        maybeComplete();
-        return;
-      }
       if (firstByteAt === null || lastSnapshotAt === null) return;
       const elapsedMs = now - firstByteAt;
       const elapsedSinceSnapshot = now - lastSnapshotAt;
@@ -452,7 +442,7 @@
       const mbps = movingAverage(snapshots, profile.movingAverageWindow);
       speeds.push(mbps);
       const desired = desiredConnections(mbps, profile);
-      while (!stopped && activeWorkers < desired) addWorker();
+      while (!stopped && reservedBytes < maxBytes && activeWorkers < desired) addWorker();
       stable = elapsedMs >= Math.max(profile.minDurationMs, profile.stableAfterMs) && isStableSpeed(speeds, {
         minMeasurements: profile.minStableMeasurements,
         deltaPercent: profile.stabilityDeltaPercent
@@ -461,8 +451,8 @@
       if (stable) stop('stable');
     };
 
-    addWorker();
     ticker = setInterval(tick, profile.progressFrequencyMs);
+    addWorker();
     await complete;
     return complete;
   }
@@ -475,43 +465,40 @@
       maxDurationMs: full ? profile.fullMaxDurationMs : profile.quickMaxDurationMs
     });
     const discovered = await discoverTargets({ fetchImpl, profile: phaseProfile });
-    let remaining = phaseProfile.maxBytes;
     const progress = update => onProgress?.({ ...update, provider: 'fast' });
     const downloadResult = await runDirection({
       direction: 'download',
       targets: discovered.targets,
-      maxBytes: remaining,
+      maxBytes: phaseProfile.maxBytes,
       profile: phaseProfile,
       onProgress: progress,
       clock,
       xhrFactory
     });
-    remaining -= downloadResult.bytes;
     if (!downloadResult.ok) {
-      throw errorWithCode('FAST download result was unavailable or unstable', 'download-unstable', { bytesUsed: phaseProfile.maxBytes - remaining, downloadResult });
+      throw errorWithCode('FAST download result was unavailable or unstable', 'download-unstable', { bytesUsed: downloadResult.reservedBytes, downloadResult });
     }
     await new Promise(resolve => setTimeout(resolve, phaseProfile.settleMs));
     const uploadResult = await runDirection({
       direction: 'upload',
       targets: discovered.targets,
-      maxBytes: remaining,
+      maxBytes: phaseProfile.maxBytes - downloadResult.reservedBytes,
       profile: phaseProfile,
       onProgress: progress,
       clock,
       xhrFactory
     });
-    remaining -= uploadResult.bytes;
     const result = {
       provider: 'fast',
       download: downloadResult.mbps,
       upload: uploadResult.mbps,
       downloadResult,
       uploadResult,
-      bytes: phaseProfile.maxBytes - remaining,
+      bytes: downloadResult.bytes + uploadResult.bytes,
       stable: downloadResult.ok && uploadResult.ok
     };
     if (!isCredible(result, phaseProfile)) {
-      throw errorWithCode('FAST result was unavailable or unstable', 'result-unstable', { bytesUsed: result.bytes, result });
+      throw errorWithCode('FAST result was unavailable or unstable', 'result-unstable', { bytesUsed: downloadResult.reservedBytes + uploadResult.reservedBytes, result });
     }
     return result;
   }

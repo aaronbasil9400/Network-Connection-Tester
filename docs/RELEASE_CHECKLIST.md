@@ -26,10 +26,20 @@ Use this checklist before each public NetVitals release. Record the release date
 - [ ] Run one Quick check and one Full diagnostic; verify measured-probe counts and clear unavailable/failure states.
 - [ ] Smoke-test Cloudflare download and upload transfers, including a clean failure state if the endpoint is unavailable.
 - [ ] Smoke-test FAST discovery from the deployed origin; verify automatic Cloudflare fallback when CORS, target health, progress, or stability evidence is unavailable.
-- [ ] Confirm the FAST attempt's cumulative 1 GB cap and provider label/report wording.
+- [ ] Confirm the FAST attempt's cumulative 250 MB cap and provider label/report wording.
 - [ ] Confirm production pages, canonical links, navigation, manifest, and icons load without console errors.
 
 ## Release handoff
 
 - [ ] Record any intentionally deferred risks or browser-specific behavior in `docs/TODO.md`.
 - [ ] Verify the deployed commit is the reviewed commit.
+
+### HTTPS rollout
+
+- Redirect HTTP to HTTPS at the Cloudflare edge. If the zone serves other
+  hostnames that still require HTTP, scope the redirect to netvitals.net.
+- Verify an HTTP request redirects to the same path and query over HTTPS.
+- Verify the HTTPS response serves HSTS, frame protection, and the CSP in
+  `_headers`. The CSP limits framing, plugins, and base URLs while allowing
+  user-configured HTTPS endpoints and the site's existing ad integration.
+- Verify the AdSense consent flow in a region where it applies.

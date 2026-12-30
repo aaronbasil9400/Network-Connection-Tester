@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 
 const appPath = path.join(__dirname, '..', 'assets', 'js', 'app.js');
 const source = fs.readFileSync(appPath, 'utf8');
@@ -35,7 +36,7 @@ test('quality probing and service reachability are isolated and ordered', () => 
   assert.match(quality, /runProbeSequence/);
   assert.match(quality, /latencyProbe/);
   assert.doesNotMatch(quality, /state\.settings\.services|serviceProbe/);
-  assert.match(services, /Promise\.all\(state\.settings\.services\.map\(service=>serviceProbe/);
+  assert.match(services, /Promise\.all\(settings\.services\.map\(service\s*=>\s*serviceProbe/);
   assert.ok(checks.indexOf('runNetworkQualityProbe') < checks.indexOf('runServiceChecks'));
   assert.ok(checks.indexOf('runServiceChecks') < checks.indexOf('runSpeedTests'));
   assert.match(checks, /hasInternetAccess\(browserOnline,probe\.successes,services\.reachable\)/);
@@ -111,16 +112,110 @@ test('generated report uses the revised measurement and security wording', () =>
   const state = {
     lastResult: { score: 90, speedProvider: 'FAST/Netflix primary' },
     securityResult: { score: 100, label: 'Low visible risk' },
-    settings: { services: [{ name: 'Example', url: 'https://example.com/' }] },
+    settings: { services: [{ name: 'Example', url: 'https://example.com/private?ref=demo#fragment' }] },
     results: [{ ok: true, ms: 25 }]
   };
   const navigator = { connection: null, mozConnection: null, webkitConnection: null };
-  const build = new Function('els', 'state', 'navigator', 'nowLabel', `${reportSource}; return buildReport();`);
+  const build = new Function('els', 'state', 'navigator', 'nowLabel', `${section('function serviceResultLabel(', 'function classForStatus(')}; ${reportSource}; return buildReport();`);
   const report = build(els, state, navigator, () => 'now');
   assert.match(report, /Browsing: EXCELLENT/);
+  assert.match(report, /Example: Healthy · 25 ms/);
+  assert.doesNotMatch(report, /example\.com|ref=demo|#fragment/);
   assert.match(report, /Speed provider: FAST\/Netflix primary/);
   assert.match(report, /Latency is a median browser HTTP RTT approximation\./);
   assert.match(report, /Request loss is an application-layer approximation\./);
   assert.match(report, /Security scoring covers browser-visible signals only\./);
   assert.doesNotMatch(report, /Wi-Fi encryption|Router security|DNS integrity|Open ports \/ LAN threats/);
+});
+
+function uploadFixture({ fail = false } = {}) {
+  const metrics = require('../assets/js/metrics.js');
+  const payloads = [];
+  let clock = 0;
+  class MockRequest {
+    upload = {};
+    status = 200;
+    open() {}
+    send(body) {
+      payloads.push(body.size);
+      if (fail && payloads.length > 1) {
+        for (let i = 1; i <= 6; i++) {
+          clock += 400;
+          this.upload.onprogress({ lengthComputable: true, loaded: i * 1000 });
+        }
+        this.status = 500;
+      } else {
+        clock += 400;
+      }
+      this.onload();
+    }
+  }
+  const uploadSource = section('async function timedUpload(', 'async function runCloudflareSpeedTests(');
+  const createUpload = new Function(
+    'XMLHttpRequest', 'performance', 'SPEED_PROFILE', 'medianThroughput', 'aggregateThroughput',
+    `${uploadSource}; return timedUpload;`
+  );
+  const upload = createUpload(
+    MockRequest, { now: () => clock }, { ...metrics.SPEED_PROFILE, uploadChunkBytes: 8000 },
+    metrics.medianThroughput, metrics.aggregateThroughput
+  );
+  return { payloads, upload };
+}
+
+test('upload reserves payload sizes including warmup when progress events are missing', async () => {
+  const { payloads, upload } = uploadFixture();
+  const result = await upload(false, 500, 25000);
+  assert.deepEqual(payloads, [12500, 8000, 4500]);
+  assert.equal(result.bytes, 12500);
+  assert.ok(result.mbps > 0);
+});
+
+test('failed measured upload cannot produce a speed from progress events', async () => {
+  const { upload } = uploadFixture({ fail: true });
+  await assert.rejects(upload(false, 500, 25000), /Upload request failed/);
+});
+
+test('opaque service response is reported separately and cache busting precedes the fragment', async () => {
+  const probeSource = section('async function serviceProbe(', 'performance.setResourceTimingBufferSize');
+  let requested;
+  const createProbe = new Function('fetch', 'location', `${probeSource}; return serviceProbe;`);
+  const probe = createProbe(async url => {
+    requested = url;
+    return { ok: false, type: 'opaque' };
+  }, { origin: 'https://netvitals.net' });
+  const result = await probe('https://example.com/path?existing=1#fragment', 1000);
+  assert.equal(result.ok, false);
+  assert.equal(result.responded, true);
+  assert.ok(requested.searchParams.get('_status_check'));
+  assert.equal(requested.searchParams.get('existing'), '1');
+});
+
+
+test('service worker leaves diagnostic GETs to the network when the app shell is cached', async () => {
+  const listeners = new Map();
+  const origin = 'https://netvitals.net';
+  const offlineError = new Error('offline');
+  const workerPath = path.join(__dirname, '..', 'service-worker.js');
+  vm.runInNewContext(fs.readFileSync(workerPath, 'utf8'), {
+    URL,
+    location: { origin },
+    self: { addEventListener: (name, listener) => listeners.set(name, listener) },
+    fetch: async () => { throw offlineError; },
+    caches: {
+      match: async key => key === '/' ? { status: 200 } : undefined
+    }
+  });
+
+  const dispatch = pathname => {
+    let response;
+    listeners.get('fetch')({
+      request: { url: origin + pathname, method: 'GET' },
+      respondWith: promise => { response = promise; }
+    });
+    return response;
+  };
+
+  assert.equal((await dispatch('/about/')).status, 200);
+  assert.equal(dispatch('/check?private=synthetic&_status_check=123'), undefined);
+  assert.equal(dispatch('/ping.txt?t=123'), undefined);
 });

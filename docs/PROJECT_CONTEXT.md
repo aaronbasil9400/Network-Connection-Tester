@@ -116,7 +116,7 @@ endpoint `https://api.fast.com/netflix/speedtest/v2`. It validates HTTPS
 aggregates 150 ms progress snapshots with a five-snapshot moving average, and
 accepts only stable progress-based estimates. Quick runs stop no later than 12
 seconds; Full runs stop no later than 30 seconds. The cumulative FAST attempt
-cap is 1 GB across download and upload.
+cap is 250 MB across download and upload.
 
 If discovery, CORS, target health, browser progress, or stability checks fail,
 the same run uses the Cloudflare fallback. Cloudflare measures fixed-duration
